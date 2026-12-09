@@ -17,6 +17,7 @@ const state = {
   query: "",            // text search
   kept: new Set(),      // screenshots the user chose to keep (persisted by the backend)
   overrides: {},        // manual category corrections, path -> {add, remove}
+  viewed: {},           // path -> unix seconds it was last viewed large in this app
   tagFilter: new Set(), // active tag-label filters (OR between labels)
 };
 const catLabel = (k) => t(`cat.${k}`);
@@ -39,6 +40,14 @@ const DEFAULT_SETTINGS = {
   lang: "auto",        // auto | ko | en | ja | es
   captureDirs: null,   // folders other capture apps save into; null = not detected yet
   ai: true,            // Apple on-device model describes pictures (macOS 27+, Apple Intelligence)
+  staleAge: "1m",      // 1m | 3m | 6m | 1y: how long until a screenshot counts as old
+  staleRule: "unopened", // unopened (not opened again within that time) | all (captured that long ago)
+  autoClean: false,    // once a day, move old screenshots to the Trash without asking
+  lastAutoClean: 0,    // unix seconds of the last automatic cleanup
+  permIntroDone: false, // the "macOS is about to ask" explanation has been shown
+  tidySimilar: true,   // Quick Tidy: keep one per group of similar screenshots
+  tidyOld: true,       // Quick Tidy: also remove old screenshots (staleAge / staleRule)
+  tidyTemp: false,     // Quick Tidy: also remove "Safe to Delete" screenshots
 };
 state.settings = { ...DEFAULT_SETTINGS };
 /** Where "organize" puts files. */
@@ -132,6 +141,62 @@ const hasKind = (p, kind) => tagsOf(p).some((tag) => tag.kind === kind);
 const isKept = (p) => state.kept.has(p);
 /** Auto-category membership; kept screenshots are no longer suggested. */
 const inCat = (p, kind) => !isKept(p) && hasKind(p, kind);
+
+// ---------- old screenshots ----------
+const DAY = 86400;
+const STALE_DAYS = { "1m": 30, "3m": 90, "6m": 180, "1y": 365 };
+const nowSecs = () => Math.floor(Date.now() / 1000);
+/** Last time the screenshot was opened after it was captured: in another app (recorded by macOS,
+ *  files only) or large in this app. 0 = never. */
+function openedAt(p) {
+  const it = state.byPath.get(p);
+  const at = Math.max(it?.opened || 0, state.viewed[p] || 0);
+  return it && at > it.created + 60 ? at : 0; // the capture tool touching its own file is not "opened"
+}
+/** Old = captured longer ago than the chosen age and (by default) not opened again since then.
+ *  Kept screenshots are never old. */
+function isStale(p, now = nowSecs()) {
+  const it = state.byPath.get(p);
+  if (!it || isKept(p)) return false;
+  const last = state.settings.staleRule === "all" ? it.created : Math.max(it.created, openedAt(p));
+  return last < now - (STALE_DAYS[state.settings.staleAge] || 30) * DAY;
+}
+const stalePaths = () => { const now = nowSecs(); return state.items.filter((i) => isStale(i.path, now)).map((i) => i.path); };
+let viewedTimer;
+/** Remember that a screenshot was looked at. Not while reviewing the old list itself — peeking at
+ *  a candidate there must not make it vanish from the list. */
+function markViewed(paths) {
+  if (state.view === "old") return;
+  const now = nowSecs();
+  for (const p of paths) state.viewed[p] = now;
+  clearTimeout(viewedTimer);
+  viewedTimer = setTimeout(() => invoke("save_viewed", { viewed: state.viewed }).catch(() => {}), 500);
+}
+const autoCleanBusy = () => ["compare", "confirm", "preview", "analyzing"].some((id) => !$(id).hidden) || state.selected.size > 0;
+/** Automatic cleanup (opt-in): at most once a day, move every old screenshot to the Trash.
+ *  Files stay recoverable in the Trash, Photos items in "Recently Deleted". */
+async function autoClean(force = false) {
+  const st = state.settings;
+  if (!st.autoClean || !state.keptLoaded) return;
+  if (!force && (nowSecs() - (st.lastAutoClean || 0) < DAY || autoCleanBusy())) return;
+  const paths = stalePaths();
+  if (!paths.length) return;
+  st.lastAutoClean = nowSecs();
+  saveSettings();
+  let removed;
+  try { removed = await invoke("trash", { paths }); } catch (e) { return toast(t("auto.failed", { e: tErr(e) })); }
+  if (!removed.length) return;
+  dropPaths(removed);
+  renderSidebar();
+  await render();
+  setStatus(t("auto.done", { n: removed.length }));
+  toast(t("auto.done", { n: removed.length }));
+}
+// The app keeps running in the menu bar: look again every hour (a rescan picks up newly opened files).
+setInterval(() => {
+  const st = state.settings;
+  if (st.autoClean && nowSecs() - (st.lastAutoClean || 0) >= DAY && !autoCleanBusy()) refresh();
+}, 3600 * 1000);
 /** Similar groups still worth looking at (not every member already kept). */
 const visibleGroups = () => (state.groups || []).filter((g) => !g.every(isKept));
 
@@ -330,18 +395,18 @@ function organizeLabel(left) {
   const by = t(state.settings.layout === "year" ? "org.byYear" : "org.byMonth");
   if (state.selected.size) return t("org.sel", { n: left, by });
   if (state.view.startsWith("month:")) return t("org.month", { n: left, month: monthNameI18n(+state.view.slice(11)) });
-  if (state.view === "similar" || state.view.startsWith("src:") || state.view.startsWith("cat:") || state.view.startsWith("dev:") || state.view.startsWith("app:") || state.view === "kept") return t("org.list", { n: left });
+  if (state.view === "similar" || state.view.startsWith("src:") || state.view.startsWith("cat:") || state.view.startsWith("dev:") || state.view.startsWith("app:") || state.view === "kept" || state.view === "old" || state.view === "tidy") return t("org.list", { n: left });
   return t("org.all", { n: left, by });
 }
 
 function setStatus(text) { $("status").textContent = text; updateTray(text); }
 let toastTimer;
-function toast(text) {
+function toast(text, ms = 3200) {
   const el = $("toast");
   el.textContent = text;
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (el.hidden = true), 3200);
+  toastTimer = setTimeout(() => (el.hidden = true), ms);
 }
 
 function confirmDialog(title, body, yesLabel = t("common.ok"), danger = false) {
@@ -400,6 +465,7 @@ async function doRefresh() {
     if (!state.keptLoaded) {
       try { state.kept = new Set(await invoke("load_kept")); } catch { /* start empty */ }
       try { state.overrides = (await invoke("load_overrides")) || {}; } catch { /* start empty */ }
+      try { state.viewed = (await invoke("load_viewed")) || {}; } catch { /* start empty */ }
       state.keptLoaded = true;
     }
     setItems([...r.items, ...ph.items]);
@@ -407,6 +473,7 @@ async function doRefresh() {
     updateWatch();
     renderSidebar();
     await render();
+    await autoClean();
   } catch (e) {
     setStatus(t("status.scanFailed", { e: tErr(e) }));
   }
@@ -458,6 +525,11 @@ function renderSidebar() {
     b.innerHTML = `<span>${catLabel(k)}</span><span class="count">${n}</span>`;
     catBox.appendChild(b);
   }
+  const oldBtn = document.createElement("button");
+  oldBtn.className = "nav-item";
+  oldBtn.dataset.view = "old";
+  oldBtn.innerHTML = `<span>${t("nav.old")}</span><span class="count">${stalePaths().length}</span>`;
+  catBox.appendChild(oldBtn);
   const keptBtn = document.createElement("button");
   keptBtn.className = "nav-item";
   keptBtn.dataset.view = "kept";
@@ -531,7 +603,9 @@ function makeCard(path) {
   const card = document.createElement("div");
   card.className = "card" + (state.selected.has(path) ? " selected" : "") + (state.cursor === path ? " cursor" : "");
   card.dataset.path = path;
-  card.title = [it.name, [devDetail(path), dimsOf(path)].filter(Boolean).join(" · "), locationOf(path)].join("\n");
+  const opened = openedAt(path);
+  card.title = [it.name, [devDetail(path), dimsOf(path)].filter(Boolean).join(" · "), locationOf(path),
+    opened ? t("card.lastOpened", { date: fmtDate(opened) }) : t("card.neverOpened")].join("\n");
   // Badge = which device took it; fall back to where it lives when the device is unknown.
   const dev = devOf(path);
   const badgeText = dev !== "other" ? devLabel(dev) : isPhoto(path) ? t("badge.photo") : srcOf(path) === "other" ? t("badge.other") : "";
@@ -588,6 +662,21 @@ async function render() {
       content.appendChild(section(t("similar.group", { i: i + 1 }), `${t("count", { n: g.length })} · ${fmtSize(sumSize(g))}`, g, btns));
       state.order.push(...g);
     });
+  } else if (state.view === "tidy") {
+    // The Quick Tidy plan: what goes, grouped by why.
+    title = t("tidy.view");
+    const plan = state.tidyPlan || { groups: [], old: [], temp: [] };
+    const here = (paths) => paths.filter((p) => state.byPath.has(p));
+    const add = (head, paths) => {
+      if (!paths.length) return;
+      content.appendChild(section(head, `${t("count", { n: paths.length })} · ${fmtSize(sumSize(paths))}`, paths));
+      state.order.push(...paths);
+    };
+    plan.groups.forEach((g, i) => add(`${t("nav.similar")} · ${t("similar.group", { i: i + 1 })}`, here(g)));
+    add(t("nav.old"), here(plan.old));
+    add(catLabel("temp"), here(plan.temp));
+    if (!state.order.length) content.innerHTML = `<div class="empty">${t("tidy.none2")}</div>`;
+    state.lastBase = null; renderFilterBar(null);
   } else {
     const filter = state.view.startsWith("month:") ? state.view.slice(6) : null;
     const src = state.view.startsWith("src:") ? state.view.slice(4) : null;
@@ -600,6 +689,9 @@ async function render() {
     if (appView) title = appName(appView);
     if (cat) title = catLabel(cat);
     if (state.view === "kept") title = t("nav.kept");
+    const old = state.view === "old";
+    const now = nowSecs();
+    if (old) title = t("nav.old");
     if (state.query) title += ` · ${t("view.search", { q: state.query })}`;
     if (state.tagFilter.size) title += ` · ${[...state.tagFilter].map(tagLabel).join(", ")}`;
     const byMonth = new Map();
@@ -612,6 +704,7 @@ async function render() {
       if (appView && appOf(it.path) !== appView) continue;
       if (cat && !inCat(it.path, cat)) continue;
       if (state.view === "kept" && !isKept(it.path)) continue;
+      if (old && !isStale(it.path, now)) continue;
       if (!matchesQuery(it.path)) continue;
       base.push(it.path);
       if (!matchesTags(it.path)) continue;
@@ -624,8 +717,23 @@ async function render() {
         : cat && state.analyzing ? t("empty.analyzing")
         : cat === "temp" ? t("empty.temp")
         : cat === "private" ? t("empty.private")
+        : old ? t("empty.old")
         : t("empty.none");
       content.innerHTML = `<div class="empty">${msg.replace(/</g, "&lt;")}</div>`;
+    }
+    if (old && byMonth.size) {
+      // What this list is, and one button to clear it.
+      const all = [...byMonth.values()].flat();
+      const bar = document.createElement("div");
+      bar.className = "banner";
+      const age = t(`age.${state.settings.staleAge}`);
+      bar.innerHTML = `<span>${t(state.settings.staleRule === "all" ? "old.banner.all" : "old.banner.unopened", { age })}</span>`;
+      const btn = document.createElement("button");
+      btn.className = "btn danger";
+      btn.textContent = t("old.trashAll", { n: all.length });
+      btn.onclick = () => trashPaths(all);
+      bar.appendChild(btn);
+      content.appendChild(bar);
     }
     for (const [k, paths] of byMonth) {
       const left = unorganized(paths).length;
@@ -777,6 +885,7 @@ async function openPreview(path) {
   state.preview = path;
   const it = state.byPath.get(path);
   if (!it) return closePreview();
+  markViewed([path]);
   const img = $("preview-img");
   img.src = state.thumbs.get(path) || ""; // show the thumbnail instantly, then upgrade
   $("preview-name").textContent = it.name;
@@ -841,6 +950,7 @@ function openCompare(paths) {
   paths = paths.filter((p) => state.byPath.has(p)).slice(0, MAX_COMPARE);
   if (paths.length < 2) return toast(t("cmp.need2"));
   Object.assign(cmp, { paths, marked: new Set(), dims: new Map(), zoomed: false });
+  markViewed(paths);
   $("compare").hidden = false;
   renderCompare();
 }
@@ -1004,33 +1114,59 @@ function keepersOf(group) {
   return [best];
 }
 
+/**
+ * Quick Tidy: everything the settings say can go, in one pass —
+ * all but the best shot of each similar group, old screenshots, and "Safe to Delete" ones.
+ * Kept screenshots are never included. Shows the plan (view "tidy") and asks once.
+ */
 async function quickTidy() {
-  try { await ensureGroups(); } catch (e) { return toast(t("similar.failed", { e: tErr(e) })); }
-  const groups = visibleGroups();
-  if (!groups.length) return toast(t("tidy.none"));
-  const keep = new Set(), drop = [];
-  for (const g of groups) {
-    const k = keepersOf(g);
-    k.forEach((p) => keep.add(p));
-    g.filter((p) => !k.includes(p)).forEach((p) => drop.push(p));
+  const st = state.settings;
+  if (!st.tidySimilar && !st.tidyOld && !st.tidyTemp) return toast(t("tidy.allOff"));
+  let groups = [];
+  if (st.tidySimilar) {
+    try { await ensureGroups(); groups = visibleGroups(); } catch (e) { toast(t("similar.failed", { e: tErr(e) })); }
   }
-  if (!drop.length) return toast(t("tidy.none"));
-  // Show the plan first: similar view, the ones to delete selected, the keepers labelled.
-  state.view = "similar";
-  state.tidyKeep = keep;
+  const drop = new Set(), keepers = new Set();
+  let nSimilar = 0;
+  groups = groups.filter((g) => {
+    const k = keepersOf(g);
+    const out = g.filter((p) => !k.includes(p));
+    k.forEach((p) => keepers.add(p));
+    out.forEach((p) => drop.add(p));
+    nSimilar += out.length;
+    return out.length > 0;
+  });
+  const grouped = new Set(groups.flat());
+  // An old / throwaway screenshot goes even if it is the best of its group.
+  const extra = (paths) => { const fresh = paths.filter((p) => !drop.has(p)); fresh.forEach((p) => drop.add(p)); return fresh; };
+  const old = st.tidyOld ? extra(stalePaths()) : [];
+  const temp = st.tidyTemp ? extra(state.items.map((i) => i.path).filter((p) => inCat(p, "temp"))) : [];
+  if (!drop.size) return toast(t("tidy.none2"));
+  // Show the plan first: the ones to delete selected, the keepers labelled.
+  const back = state.view === "tidy" ? "all" : state.view;
+  state.tidyPlan = { groups, old: old.filter((p) => !grouped.has(p)), temp: temp.filter((p) => !grouped.has(p)) };
+  state.tidyKeep = new Set([...keepers].filter((p) => !drop.has(p)));
+  state.view = "tidy";
   state.selected = new Set(drop);
   renderSidebar();
   await render();
   $("content").scrollTop = 0;
+  const paths = [...drop];
   const body = [
-    t("tidy.body", { groups: groups.length, keep: keep.size, size: fmtSize(sumSize(drop)) }),
-    t("tidy.rule"),
-    drop.some(isPhoto) ? t("trash.photosNote").trim() : "",
+    nSimilar ? "• " + t("tidy.sum.similar", { groups: groups.length, n: nSimilar }) : "",
+    old.length ? "• " + t("tidy.sum.old", { n: old.length, age: t(`age.${st.staleAge}`) }) : "",
+    temp.length ? "• " + t("tidy.sum.temp", { n: temp.length }) : "",
+    t("tidy.free", { size: fmtSize(sumSize(paths)) }),
+    nSimilar ? t("tidy.rule") : "",
+    paths.some(isPhoto) ? t("trash.photosNote").trim() : "",
   ].filter(Boolean).join("\n");
-  const ok = await confirmDialog(t("tidy.title", { n: drop.length }), body, t("trash.yes"), true);
+  const ok = await confirmDialog(t("tidy.title2", { n: paths.length }), body, t("trash.yes"), true);
   if (!ok) return toast(t("tidy.cancelled"));
-  await trashPaths(drop, { confirmed: true });
+  await trashPaths(paths.filter((p) => state.byPath.has(p)), { confirmed: true });
   state.tidyKeep = null;
+  state.tidyPlan = null;
+  state.view = back;
+  renderSidebar();
   render();
 }
 
@@ -1169,6 +1305,7 @@ document.querySelector("nav").addEventListener("click", (e) => {
   state.view = b.dataset.view;
   state.anchor = null;
   state.tidyKeep = null;
+  state.tidyPlan = null;
   renderSidebar();
   render();
   $("content").scrollTop = 0;
@@ -1386,6 +1523,8 @@ $("preview").addEventListener("click", (e) => { if (e.target.id === "preview") c
 
 document.addEventListener("keydown", (e) => {
   // The first-run analysis window blocks the app; Esc sends it to the background.
+  if (!$("perm-intro").hidden) { if (e.key === "Enter") $("perm-intro-go").click(); e.preventDefault(); return; }
+  if (!$("perm").hidden) { if (e.key === "Escape") $("perm-later").click(); e.preventDefault(); return; }
   if (!$("analyzing").hidden) { if (e.key === "Escape") $("an-bg").click(); e.preventDefault(); return; }
   if (!$("confirm").hidden) {
     if (e.key === "Escape") $("confirm-no").click();
@@ -1472,6 +1611,7 @@ async function loadSettings() {
   applyTheme();
   // First run: pick up folders of capture apps that are installed (e.g. ~/Desktop/oh-my-opensnap).
   if (!Array.isArray(state.settings.captureDirs)) {
+    state.firstRun = true;
     const found = await invoke("detect_capture_dirs").catch(() => []);
     state.settings.captureDirs = found;
     saveSettings();
@@ -1555,6 +1695,7 @@ async function refreshAiAvailability() {
 
 function openSettings() {
   renderSettings();
+  checkPermissions();
   refreshAiAvailability();
   refreshCacheInfo();
   $("settings").hidden = false;
@@ -1563,6 +1704,15 @@ function closeSettings() { $("settings").hidden = true; }
 
 /** Apply one changed setting: persist it, then redo only what depends on it. */
 async function changeSetting(key, value) {
+  if (key === "autoClean" && value) {
+    // Turning it on deletes right away: say how much, and let the user back out.
+    const paths = stalePaths();
+    const ok = await confirmDialog(t("auto.title"), t("auto.body", { n: paths.length, size: fmtSize(sumSize(paths)), age: t(`age.${state.settings.staleAge}`) }), t("auto.yes"), true);
+    if (!ok) return renderSettings();
+  }
+  // A different rule would silently delete a different set: make the user opt in again.
+  const autoOff = (key === "staleAge" || key === "staleRule") && state.settings.autoClean && state.settings[key] !== value;
+  if (autoOff) state.settings.autoClean = false;
   state.settings[key] = value;
   saveSettings();
   renderSettings();
@@ -1571,17 +1721,22 @@ async function changeSetting(key, value) {
     case "lang":
       applyLanguage();
       updateTray();
-      showRoot(); renderSidebar(); render(); renderSettings(); refreshCacheInfo();
+      showRoot(); renderSidebar(); render(); renderSettings(); refreshCacheInfo(); renderPerms();
       if (!$("compare").hidden) refreshCompareMeta();
       break;
     case "layout": renderSidebar(); render(); break;
-    case "root": showRoot(); await refresh(); break;
-    case "wholeMac": case "photos": case "captureDirs": await refresh(); break;
+    case "root": showRoot(); await refresh(); await checkPermissions(); break;
+    case "wholeMac": case "photos": case "captureDirs": await refresh(); await checkPermissions(); break;
     case "ai":
       // Re-run analysis so screenshots get (or drop) the on-device description; base results are cached.
       analyzeJob++; state.analyzing = null; setProgress(null); state.analysis.clear();
       renderSidebar(); render(); analyzeAll();
       break;
+    case "staleAge": case "staleRule":
+      renderSidebar(); if (state.view === "old") render();
+      if (autoOff) toast(t("auto.off"));
+      break;
+    case "autoClean": if (value) await autoClean(true); break;
     case "similarity": state.groups = null; renderSidebar(); if (state.view === "similar") render(); break;
     case "ocr":
       if (value) analyzeAll();
@@ -1648,6 +1803,90 @@ $("set-clear-ocr").onclick = async () => {
   analyzeAll();
 };
 
+// ---------- permissions ----------
+// Without Photos ("all photos") and folder access the app finds nothing: warn at launch, show the
+// state in Settings, and lead the user to the right System Settings list.
+const permDirs = () => [state.settings.root, ...(state.settings.captureDirs || [])].filter(Boolean);
+/** One entry per permission: { kind: photos|files, name, status, ok, off }. */
+function permItems() {
+  const pm = state.perms;
+  if (!pm) return [];
+  const on = state.settings.photos;
+  const items = [{
+    kind: "photos", name: t("perm.photos"), off: !on,
+    ok: !on || pm.photos === "authorized",
+    status: on ? t(`perm.st.${pm.photos}`) : t("perm.st.off"),
+  }];
+  for (const f of pm.folders) {
+    items.push({ kind: "files", name: tilde(f.path), ok: f.ok, status: t(f.ok ? "perm.folder.ok" : "perm.folder.denied") });
+  }
+  return items;
+}
+const permsMissing = () => permItems().filter((i) => !i.ok);
+function renderPerms() {
+  const html = (items) => items.map((i) => `<div class="srow perm ${i.off ? "off" : i.ok ? "ok" : "bad"}">
+      <span class="perm-ic">${i.off ? "–" : i.ok ? "✓" : "!"}</span>
+      <div class="grow"><div class="perm-name">${esc(i.name)}</div><div class="sub">${esc(i.status)}</div></div>
+      ${i.ok ? "" : `<button class="btn" data-perm="${i.kind}">${t("perm.allow")}</button>`}</div>`).join("");
+  $("set-perms").innerHTML = html(permItems());
+  $("perm-list").innerHTML = html(permsMissing()); // the warning lists only what is missing
+}
+async function checkPermissions() {
+  try { state.perms = await invoke("permissions", { dirs: permDirs(), wholeMac: state.settings.wholeMac }); } catch { /* keep the last known state */ }
+  renderPerms();
+  return permsMissing();
+}
+async function allowPerm(kind) {
+  if (kind === "photos" && state.perms?.photos === "undetermined") {
+    await refresh(); // scanning Photos makes macOS ask
+    return recheckPerms(true);
+  }
+  try { await invoke("open_privacy_settings", { pane: kind }); toast(t(`perm.hint.${kind}`)); } catch (e) { toast(tErr(e)); }
+}
+/** Look again (button, or coming back from System Settings); rescan when something was just allowed. */
+async function recheckPerms(say = false) {
+  const before = permsMissing().length;
+  const missing = await checkPermissions();
+  if (missing.length < before) await refresh();
+  if (!missing.length) {
+    if (!$("perm").hidden) { $("perm").hidden = true; toast(t("perm.allOk")); }
+    else if (say) toast(t("perm.allOk"));
+  } else if (say) toast(t("perm.stillMissing"));
+}
+for (const id of ["perm", "set-perms"]) {
+  $(id).addEventListener("click", (e) => { const b = e.target.closest("[data-perm]"); if (b) allowPerm(b.dataset.perm); });
+}
+$("perm-recheck").onclick = () => recheckPerms(true);
+$("perm-later").onclick = () => { $("perm").hidden = true; };
+window.addEventListener("focus", () => { if (state.perms && (permsMissing().length || !$("settings").hidden)) recheckPerms(); });
+/**
+ * Before macOS shows its Allow / Don't Allow prompts, explain what is about to be asked and why.
+ * Shown on the very first run, and whenever Photos has not been asked yet. Resolves to whether it was shown.
+ */
+async function permissionIntro() {
+  const st = state.settings;
+  const photosPending = st.photos && (await invoke("photos_status").catch(() => "")) === "undetermined";
+  const show = photosPending || (state.firstRun && !st.permIntroDone);
+  if (!st.permIntroDone) { st.permIntroDone = true; saveSettings(); }
+  if (!show) return false;
+  $("perm-intro-photos").hidden = !st.photos;
+  $("perm-intro").hidden = false;
+  await new Promise((done) => { $("perm-intro-go").onclick = done; });
+  $("perm-intro").hidden = true;
+  return true;
+}
+/** At launch: explain first, let macOS ask (the scan triggers its prompts), then report what is missing. */
+async function start() {
+  await loadSettings();
+  const introduced = await permissionIntro();
+  await refresh();
+  const missing = await checkPermissions();
+  if (!missing.length) return;
+  // Right after the user answered the prompts, don't nag: just say where to change it.
+  if (introduced) toast(t("perm.deniedHint"), 7000);
+  else $("perm").hidden = false;
+}
+
 // ---------- glass chrome ----------
 // Content scrolls underneath the floating glass bars; keep its padding in sync with their size.
 /** Show button labels only if every toolbar button fits on the title's row; otherwise icons only. */
@@ -1672,4 +1911,4 @@ barObserver.observe($("statusbar"));
 // The backend draws a native Liquid Glass sidebar behind the (transparent) webview when it can.
 invoke("native_glass").then((on) => document.documentElement.classList.toggle("native-glass", !!on)).catch(() => {});
 
-loadSettings().then(refresh);
+start();

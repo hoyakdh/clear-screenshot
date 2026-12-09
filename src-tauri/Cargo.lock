@@ -362,6 +362,7 @@ dependencies = [
  "chrono",
  "dirs 6.0.0",
  "image",
+ "libc",
  "notify",
  "objc2",
  "objc2-app-kit",

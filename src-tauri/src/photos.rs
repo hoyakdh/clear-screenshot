@@ -89,10 +89,23 @@ unsafe fn shot_of(asset: &PHAsset) -> Shot {
         height,
         // Photos assets never carry macOS's capture tag; identify by screen resolution.
         device: crate::device::detect(width, height, false),
+        // Photos has no public "last viewed" date; only views inside this app are known (UI side).
+        opened: 0,
     }
 }
 
 /// All assets in the Photos "Screenshots" smart album. Prompts for access on first use.
+/// Current Photos permission, without asking for it:
+/// "authorized" (all photos) | "limited" (selected photos) | "denied" | "undetermined" (not asked yet).
+pub fn auth_status() -> &'static str {
+    match unsafe { PHPhotoLibrary::authorizationStatusForAccessLevel(PHAccessLevel::ReadWrite) } {
+        PHAuthorizationStatus::Authorized => "authorized",
+        PHAuthorizationStatus::Limited => "limited",
+        PHAuthorizationStatus::NotDetermined => "undetermined",
+        _ => "denied",
+    }
+}
+
 pub fn scan() -> PhotosScan {
     let status = match authorize() {
         PHAuthorizationStatus::Authorized => "authorized",

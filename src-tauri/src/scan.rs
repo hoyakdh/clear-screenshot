@@ -32,6 +32,8 @@ pub struct Shot {
     pub height: u32,
     /// Which device took it (see `device::detect`).
     pub device: crate::device::Device,
+    /// Unix seconds the file was last opened in an app (0 = never since it was captured, or unknown).
+    pub opened: i64,
 }
 
 #[derive(Serialize)]
@@ -145,6 +147,23 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>, any_name: bool) {
     }
 }
 
+/// When the file was last opened, as recorded by macOS in the `com.apple.lastuseddate#PS`
+/// attribute (a `timespec`; Finder/Launch Services write it when a file is opened in an app —
+/// the source of Spotlight's `kMDItemLastUsedDate`). 0 if it was never opened.
+fn last_opened(p: &Path) -> i64 {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return 0 };
+    let mut buf = [0u8; 16];
+    // SAFETY: both strings are NUL-terminated and `buf` is valid for `buf.len()` bytes.
+    let n = unsafe {
+        libc::getxattr(path.as_ptr(), c"com.apple.lastuseddate#PS".as_ptr(), buf.as_mut_ptr().cast(), buf.len(), 0, 0)
+    };
+    if n < 8 {
+        return 0;
+    }
+    i64::from_le_bytes(buf[..8].try_into().expect("8 bytes")).max(0)
+}
+
 /// `taken_on_mac`: tagged by macOS, or saved by a Mac capture app into one of its folders.
 fn to_shot(p: &Path, taken_on_mac: &HashSet<PathBuf>) -> Option<Shot> {
     let meta = fs::metadata(p).ok()?;
@@ -163,6 +182,7 @@ fn to_shot(p: &Path, taken_on_mac: &HashSet<PathBuf>) -> Option<Shot> {
         width,
         height,
         device: crate::device::detect(width, height, taken_on_mac.contains(p)),
+        opened: last_opened(p),
     })
 }
 
@@ -201,6 +221,47 @@ pub fn scan(whole_mac: bool, extra_dirs: &[String], capture_dirs: &[String]) -> 
     }
 }
 
+#[derive(Serialize)]
+pub struct FolderAccess {
+    pub path: String,
+    pub ok: bool,
+}
+
+/// Can the app read these folders? macOS guards Desktop, Documents and Downloads per app
+/// ("Files and Folders"); listing a guarded folder asks the user the first time and fails with
+/// "operation not permitted" once refused. Folders that do not exist are left out.
+/// `whole_mac`: the three guarded folders are checked too, since screenshots found there must be readable.
+pub fn folder_access(dirs: &[String], whole_mac: bool) -> Vec<FolderAccess> {
+    let home = home();
+    let mut all: Vec<PathBuf> = vec![screenshot_dir()];
+    all.extend(dirs.iter().filter(|d| !d.is_empty()).map(PathBuf::from));
+    if whole_mac {
+        all.extend(["Desktop", "Documents", "Downloads"].map(|d| home.join(d)));
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for dir in all {
+        let key: String = dir.to_string_lossy().nfc().collect();
+        if !seen.insert(key) {
+            continue;
+        }
+        match readable(&dir) {
+            Some(ok) => out.push(FolderAccess { path: dir.to_string_lossy().into_owned(), ok }),
+            None => {}
+        }
+    }
+    out
+}
+
+/// `None`: the folder is not there (nothing to allow).
+fn readable(dir: &Path) -> Option<bool> {
+    match fs::read_dir(dir) {
+        Ok(_) => Some(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(false),
+    }
+}
+
 /// Folders that well-known capture apps save into by default and that exist on this Mac.
 pub fn detect_capture_dirs() -> Vec<String> {
     let home = home();
@@ -219,4 +280,40 @@ pub fn detect_capture_dirs() -> Vec<String> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn last_opened_reads_the_macos_attribute() {
+        let file = std::env::temp_dir().join(format!("clear-screenshot-opened-{}.png", std::process::id()));
+        fs::write(&file, b"x").unwrap();
+        assert_eq!(last_opened(&file), 0, "never opened");
+
+        let mut value = [0u8; 16];
+        value[..8].copy_from_slice(&1_778_563_538i64.to_le_bytes());
+        let path = std::ffi::CString::new(file.as_os_str().as_bytes()).unwrap();
+        let rc = unsafe {
+            libc::setxattr(path.as_ptr(), c"com.apple.lastuseddate#PS".as_ptr(), value.as_ptr().cast(), value.len(), 0, 0)
+        };
+        assert_eq!(rc, 0);
+        assert_eq!(last_opened(&file), 1_778_563_538);
+        fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn folder_access_reports_readable_and_skips_missing() {
+        let dir = std::env::temp_dir().join(format!("clear-screenshot-access-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy().into_owned();
+        let res = folder_access(&[d.clone(), d.clone(), format!("{d}/missing"), String::new()], false);
+        let mine: Vec<_> = res.iter().filter(|f| f.path == d).collect();
+        assert_eq!(mine.len(), 1, "listed once");
+        assert!(mine[0].ok);
+        assert!(!res.iter().any(|f| f.path.ends_with("/missing")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

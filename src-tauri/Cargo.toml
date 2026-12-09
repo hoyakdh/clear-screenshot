@@ -28,6 +28,7 @@ regex = "1"
 objc2-image-io = "0.3"
 tauri-plugin-dialog = "2"
 notify = "8"
+libc = "0.2"
 
 [profile.release]
 lto = true

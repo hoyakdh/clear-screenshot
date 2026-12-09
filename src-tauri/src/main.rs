@@ -196,6 +196,16 @@ fn native_glass() -> bool {
 }
 
 #[tauri::command]
+fn load_viewed() -> serde_json::Value {
+    store::load_viewed()
+}
+
+#[tauri::command]
+fn save_viewed(viewed: serde_json::Value) -> Result<(), String> {
+    store::save_viewed(&viewed)
+}
+
+#[tauri::command]
 fn load_kept() -> Vec<String> {
     store::load_kept()
 }
@@ -207,6 +217,34 @@ fn save_kept(kept: Vec<String>) -> Result<(), String> {
 
 fn open(args: &[&str]) -> Result<(), String> {
     Command::new("/usr/bin/open").args(args).status().map(|_| ()).map_err(join_err)
+}
+
+#[derive(serde::Serialize)]
+struct Permissions {
+    photos: &'static str,
+    folders: Vec<scan::FolderAccess>,
+}
+
+/// What the app is allowed to read. Checking a folder asks the user the first time (macOS prompt);
+/// the Photos status is only read here (`photos_scan` asks).
+#[tauri::command]
+async fn permissions(dirs: Vec<String>, whole_mac: bool) -> Result<Permissions, String> {
+    spawn_blocking(move || Permissions { photos: photos::auth_status(), folders: scan::folder_access(&dirs, whole_mac) })
+        .await
+        .map_err(join_err)
+}
+
+/// Photos permission as it stands, without asking (see `photos::auth_status`).
+#[tauri::command]
+fn photos_status() -> &'static str {
+    photos::auth_status()
+}
+
+/// Open System Settings › Privacy & Security at the Photos or the Files and Folders list.
+#[tauri::command]
+fn open_privacy_settings(pane: String) -> Result<(), String> {
+    let anchor = if pane == "photos" { "Privacy_Photos" } else { "Privacy_FilesAndFolders" };
+    open(&[&format!("x-apple.systempreferences:com.apple.preference.security?{anchor}")])
 }
 
 #[tauri::command]
@@ -249,7 +287,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             scan, photos_scan, preview_path, thumbnails, analyze, similar, trash, organize, reveal, open_file, load_kept, save_kept, native_glass,
             load_settings, save_settings, pick_folder, set_theme, cache_info, clear_cache,
-            screencapture_location, set_screencapture_location, detect_capture_dirs, watch_dirs, ai_available, load_overrides, save_overrides, pending_analysis, update_tray
+            screencapture_location, set_screencapture_location, detect_capture_dirs, watch_dirs, ai_available, load_overrides, save_overrides, pending_analysis, update_tray, load_viewed, save_viewed, permissions, open_privacy_settings, photos_status
         ])
         .build(tauri::generate_context!())
         .expect("error while building Clear Screenshot")

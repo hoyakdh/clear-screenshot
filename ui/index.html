@@ -132,6 +132,10 @@
       </div>
       <div class="settings-body">
         <section>
+          <h3 data-i18n="set.perms">권한</h3>
+          <div id="set-perms"></div>
+        </section>
+        <section>
           <h3 data-i18n="set.display">화면</h3>
           <div class="srow">
             <div class="grow" data-i18n="set.theme">테마</div>
@@ -193,6 +197,36 @@
           </div>
         </section>
         <section>
+          <h3 data-i18n="set.tidy">빠른 정리에 포함</h3>
+          <label class="srow">
+            <div class="grow"><div data-i18n="set.tidy.similar"></div><div class="sub" data-i18n="set.tidy.similar.sub"></div></div>
+            <input type="checkbox" class="switch" data-key="tidySimilar" />
+          </label>
+          <label class="srow">
+            <div class="grow"><div data-i18n="set.tidy.old"></div><div class="sub" data-i18n="set.tidy.old.sub"></div></div>
+            <input type="checkbox" class="switch" data-key="tidyOld" />
+          </label>
+          <label class="srow">
+            <div class="grow"><div data-i18n="set.tidy.temp"></div><div class="sub" data-i18n="set.tidy.temp.sub"></div></div>
+            <input type="checkbox" class="switch" data-key="tidyTemp" />
+          </label>
+        </section>
+        <section>
+          <h3 data-i18n="set.clean">오래된 스크린샷</h3>
+          <div class="srow">
+            <div class="grow"><div data-i18n="set.staleAge"></div><div class="sub" data-i18n="set.staleAge.sub"></div></div>
+            <div class="seg" data-key="staleAge"><button data-v="1m" data-i18n="age.1m">1개월</button><button data-v="3m" data-i18n="age.3m">3개월</button><button data-v="6m" data-i18n="age.6m">6개월</button><button data-v="1y" data-i18n="age.1y">1년</button></div>
+          </div>
+          <div class="srow">
+            <div class="grow"><div data-i18n="set.staleRule"></div><div class="sub" data-i18n="set.staleRule.sub"></div></div>
+            <div class="seg" data-key="staleRule"><button data-v="unopened" data-i18n="set.staleRule.unopened">열어보지 않은 것만</button><button data-v="all" data-i18n="set.staleRule.all">모두</button></div>
+          </div>
+          <label class="srow">
+            <div class="grow"><div data-i18n="set.autoClean"></div><div class="sub" data-i18n="set.autoClean.sub"></div></div>
+            <input type="checkbox" class="switch" data-key="autoClean" />
+          </label>
+        </section>
+        <section>
           <h3 data-i18n="set.storage">저장공간</h3>
           <div class="srow">
             <div class="grow"><div data-i18n="set.cache.img">미리보기 캐시</div><div class="sub" id="set-cache-img">–</div></div>
@@ -208,6 +242,31 @@
     </div>
   </div>
 
+  <div class="overlay" id="perm-intro" hidden>
+    <div class="dialog perm-dialog">
+      <h2 data-i18n="intro.title">시작하기 전에</h2>
+      <p data-i18n="intro.body"></p>
+      <div id="perm-intro-list">
+        <div class="srow" id="perm-intro-photos"><span class="perm-ic info">1</span><div class="grow"><div data-i18n="intro.photos"></div><div class="sub" data-i18n="intro.photos.sub"></div></div></div>
+        <div class="srow"><span class="perm-ic info">2</span><div class="grow"><div data-i18n="intro.files"></div><div class="sub" data-i18n="intro.files.sub"></div></div></div>
+      </div>
+      <p class="sub" data-i18n="intro.note"></p>
+      <div class="actions end">
+        <button class="btn" id="perm-intro-go" data-i18n="intro.go">계속</button>
+      </div>
+    </div>
+  </div>
+  <div class="overlay" id="perm" hidden>
+    <div class="dialog perm-dialog">
+      <h2 data-i18n="perm.title">권한을 허용해야 제대로 작동해요</h2>
+      <p data-i18n="perm.body"></p>
+      <div id="perm-list"></div>
+      <div class="actions end">
+        <button class="btn ghost" id="perm-later" data-i18n="perm.later">나중에</button>
+        <button class="btn" id="perm-recheck" data-i18n="perm.recheck">다시 확인</button>
+      </div>
+    </div>
+  </div>
   <div class="overlay" id="confirm" hidden>
     <div class="dialog">
       <h2 id="confirm-title"></h2>

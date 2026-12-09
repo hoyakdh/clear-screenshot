@@ -53,3 +53,15 @@ pub fn load_settings() -> serde_json::Value {
 pub fn save_settings(settings: &serde_json::Value) -> Result<(), String> {
     write_json(data_file("settings.json"), settings)
 }
+
+/// When each screenshot was last viewed large in this app: { "<path>": unix seconds }.
+pub fn load_viewed() -> serde_json::Value {
+    fs::read_to_string(data_file("viewed.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_else(|| serde_json::json!({}))
+}
+
+pub fn save_viewed(v: &serde_json::Value) -> Result<(), String> {
+    write_json(data_file("viewed.json"), v)
+}

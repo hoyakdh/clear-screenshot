@@ -425,6 +425,12 @@ kbd {
 .preview-tags { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
 mark { background: rgba(255, 210, 0, 0.45); color: inherit; border-radius: 2px; }
 .empty { color: var(--muted); text-align: center; padding: 80px 20px; }
+.banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: 0 0 14px; padding: 10px 14px; border-radius: 14px; font-size: 12px; color: var(--muted);
+  background: var(--glass-strong); border: 0.5px solid var(--line);
+}
+.banner span { flex: 1; min-width: 200px; line-height: 1.45; }
 
 .statusbar {
   position: absolute; left: 12px; right: 12px; bottom: 10px; z-index: 5;
@@ -449,6 +455,28 @@ mark { background: rgba(255, 210, 0, 0.45); color: inherit; border-radius: 2px; 
 
 /* ---------- overlays ---------- */
 #confirm { z-index: 12; }
+#perm-intro { z-index: 17; }
+#perm-intro-list { margin: 0 0 12px; }
+#perm-intro-list .srow { border-radius: 4px; }
+#perm-intro-list .srow:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+#perm-intro-list .srow:last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+#perm-intro-list .srow[hidden] { display: none; }
+.perm-ic.info { background: var(--accent, #0a84ff); }
+#perm { z-index: 16; } /* above the first-run analysis window */
+.perm-dialog { width: min(520px, 100%); }
+.perm-dialog p { word-break: normal; margin-bottom: 12px; }
+#perm-list { margin: 0 0 16px; }
+#perm-list .srow, #set-perms .srow { border-radius: 4px; }
+#perm-list .srow:first-child, #set-perms .srow:first-child { border-top-left-radius: 14px; border-top-right-radius: 14px; }
+#perm-list .srow:last-child, #set-perms .srow:last-child { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+.perm-ic {
+  flex: none; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+  font-size: 12px; font-weight: 700; color: #fff; background: #34c759;
+}
+.perm.bad .perm-ic { background: var(--danger); }
+.perm.off .perm-ic { background: var(--muted); }
+.perm.bad .sub { color: var(--danger); }
+.perm-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .overlay {
   position: fixed; inset: 0; z-index: 10; padding: 24px;
   display: flex; align-items: center; justify-content: center;

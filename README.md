@@ -42,7 +42,10 @@
 - **Search like Spotlight** (`⌘F`) — by text in the image, by what the picture shows
   ("coffee", "drinks", "dog"), by app ("Instagram", "browser") or device, in four languages.
 - **Similar screenshots** — grouped with Vision feature prints plus capture time;
-  **Quick Tidy** (`R`) keeps the best shot of each group and removes the rest.
+  **Quick Tidy** (`R`) keeps the best shot of each group and, in the same pass, clears old and
+  (optionally) safe-to-delete screenshots, after showing what will go.
+- **Old screenshots** — collects screenshots you have not opened again for 1, 3, 6 or 12 months;
+  optionally moves them to the Trash automatically once a day (off by default).
 - **Organize** — move files (and export Photos items) into dated folders (`2026-05`, `2026/05`, `2026`).
 - **Knows the source** — iPhone / iPad / Mac / Apple Watch (by exact screen resolution) and the
   app the screenshot was taken in.
@@ -76,14 +79,16 @@ Some features need a newer macOS; on older versions the app still works and simp
    ```bash
    xattr -dr com.apple.quarantine "/Applications/Clear Screenshot.app"
    ```
-4. Allow **Photos** access when asked (and Desktop access if a capture app saves there).
+4. Allow **Photos** access (choose *Full Access*) and folder access (Desktop, Documents, Downloads)
+   when asked. If something is missing the app warns at launch, and **Settings › Permissions**
+   shows what is allowed with a button to fix it.
 
 ## Keyboard shortcuts
 
 | Key | Action |
 | --- | --- |
 | `⌘F` / `⌘K` | Search |
-| `R` | Quick Tidy (keep one per similar group) |
+| `R` | Quick Tidy (one per similar group, old screenshots, …) |
 | `←` `→` `↑` `↓` | Move between screenshots (`⇧` to extend selection) |
 | `Space` / `Enter` | Select / view large |
 | `K` · `C` | Keep · Compare selected |

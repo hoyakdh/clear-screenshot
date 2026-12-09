@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- **Old Screenshots**: a smart category for screenshots older than 1, 3, 6 or 12 months that were
+  not opened again since (using the last-opened date macOS records for files, plus views inside
+  the app), with one button to move them all to the Trash.
+- Optional **automatic cleanup**: once a day, old screenshots are moved to the Trash
+  (off by default; kept screenshots are never touched).
+- **Permission check**: before macOS asks for access the app explains what will be asked and why;
+  afterwards it warns when Photos access ("all photos") or folder
+  access is missing, and Settings lists each permission with a button that opens the right
+  System Settings list; the state is checked again when you return to the app.
+
+### Changed
+- **Quick Tidy** now clears everything the settings allow in one pass: all but the best shot of
+  each similar group, old screenshots and (optionally) *Safe to Delete* ones. What it includes is
+  chosen in Settings; a preview lists what goes and why before anything is deleted.
+
 ## [0.1.1] - 2026-11-25
 
 ### Changed
