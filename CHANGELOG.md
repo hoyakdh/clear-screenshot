@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 - **Old Screenshots**: a smart category for screenshots older than 1, 3, 6 or 12 months that were
   not opened again since (using the last-opened date macOS records for files, plus views inside
@@ -57,6 +59,7 @@ First release.
 - Settings: theme, language (English, 한국어, 日本語, Español), organize folder and layout,
   macOS screenshot location, search scope, analysis options, cache management.
 
-[Unreleased]: https://github.com/hoyakdh/clear-screenshot/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/hoyakdh/clear-screenshot/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hoyakdh/clear-screenshot/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/hoyakdh/clear-screenshot/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/hoyakdh/clear-screenshot/releases/tag/v0.1.0
